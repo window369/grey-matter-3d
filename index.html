@@ -197,7 +197,7 @@ const joyEl=document.getElementById('joy'),knob=document.getElementById('knob');
 function joyMove(cx,cy){const r=joyEl.getBoundingClientRect(),dx=cx-(r.left+r.width/2),dy=cy-(r.top+r.height/2),l=Math.hypot(dx,dy),m=50,s=l>m?m/l:1;
   joy.x=dx*s/m;joy.y=dy*s/m;knob.style.transform=`translate(${dx*s}px,${dy*s}px)`}
 function joyEnd(){joyId=null;joy.x=joy.y=0;knob.style.transform=''}
-const VERSION='3D v17';
+const VERSION='3D v18';
 /* One full-screen control layer takes every finger, stylus and mouse press.
    Left half = floating joystick, BEAM button = beam, anywhere else = jump. Works with several fingers at once. */
 const ctl=document.getElementById('ctl'),bbEl=document.getElementById('bb'),bjEl=document.getElementById('bj'),dbgEl=document.getElementById('dbg');
@@ -331,7 +331,7 @@ function genLevel(n){
   // final island: mothership (and boss arena)
   z-=2.5;const bk=th.boss,len=bk?30:20,w=bk?16:12,f=isl(len,y,w,{empty:!!bk,idx:chunks+1});
   wallZ(f.z1-0.3,f.x0,f.x1,y,3);
-  if(bk){const bs=BOSS[bk];BOSSE={k:bk,name:bs.n,shot:bs.shot,fly:bs.fly,hp:bs.hp,max:bs.hp,x:cx,z:(f.z0+f.z1)/2+2,y:y,gy:y,r:bk==='S'?1.4:0.9,h:bk==='S'?2.2:(bk==='K'?3.6:3.3),dir:1,inv:0,cd:120,an:0,awake:0,dead:0,x0:f.x0+2,x1:f.x1-2}}
+  if(bk){const bs=BOSS[bk],hp=bk==='S'?10:bs.hp;BOSSE={k:bk,name:bs.n,shot:bs.shot,fly:bs.fly,hp:hp,max:hp,isl:f,th:n,stun:0,phase:1,stunT:bk==='K'?70:bk==='I'?50:35,x:cx,z:(f.z0+f.z1)/2+2,y:y,gy:y,r:bk==='S'?1.4:0.9,h:bk==='S'?2.2:(bk==='K'?3.6:3.3),dir:1,inv:0,cd:120,an:0,awake:0,dead:0,x0:f.x0+2,x1:f.x1-2}}
   else{const b={x0:f.x0+1.2,x1:f.x1-1.2,z0:f.z1+6,z1:f.z0-1.5};mkEnt('C',cx-3,f.z0-5,y,b,n);mkEnt('H',cx+3,f.z0-7,y,b,n)}
   GOAL={x:cx,y,z:f.z1+3.5};LEN=-f.z1;
 }
@@ -438,17 +438,28 @@ function updEnt(e,dt,t){e.an+=0.12;const dx=P.x-e.x,dz=P.z-e.z,dist=Math.hypot(d
       if(P.vy<0&&P.y>e.y+e.h*0.45){e.dead=1;P.vy=K.jump?11:8;G.score+=100;G.stomps++;SFX.stomp();toast(e.x,top,e.z,pick(['STOMPED! +100','SQUASHED! +100','+100']),'#ffd166');updHud();window.__maybeStompClip&&window.__maybeStompClip()}
       else hurt()}}
 }
-function updBoss(dt,t){const b=BOSSE;if(b.dead)return;b.an+=0.1;
-  if(!b.awake){if(Math.abs(P.z-b.z)<11&&Math.abs(P.y-b.gy)<2){b.awake=1;unlock(b.k);say('THE '+b.name+'!',2200)}else return}
-  const half=b.hp<=b.max/2;b.x+=b.dir*(half?3.4:2.4)*dt;if(b.x<b.x0)b.dir=1;if(b.x>b.x1)b.dir=-1;if(b.inv>0)b.inv--;
-  b.y=b.fly?b.gy+1.0+Math.sin(t*1.5)*0.6:b.gy;
-  if((b.cd-=1)<=0){b.cd=half?70:105;fire(b,b.shot==='orb'?'orb':b.shot==='fire'?'fire':'disc',b.shot!=='orb');if(b.shot==='orb'){b.cd=half?80:120;setTimeout(()=>state==='play'&&!b.dead&&fire(b,'orb'),300)}}
+function updBoss(dt,t){const b=BOSSE;if(b.dead)return;b.an+=b.stun>0?0.02:0.1;
+  if(!b.awake){if(Math.abs(P.z-b.z)<11&&Math.abs(P.y-b.gy)<2){b.awake=1;unlock(b.k);say('THE '+b.name+'! JUMP ON '+(b.k==='I'?'HER':'HIS')+' HEAD!',2600)}else return}
+  const half=b.hp<=b.max/2;
+  // phase 2 at half health
+  if(half&&b.phase===1){b.phase=2;shake=10;
+    if(b.k==='I'){say('THE QUEEN CALLS HER GUARDS!',2400);for(const dx of[-4,4]){const e=mkEnt('Z',Math.max(b.x0,Math.min(b.x1,b.x+dx)),b.z-1.5,b.gy,b.isl,b.th);e.cd=90}}
+    else if(b.k==='S'){say('THE EMPEROR TAKES TO THE SKY!',2400)}
+    else say(b.name+' IS ANGRY!',2000)}
+  if(b.inv>0)b.inv--;
+  if(b.stun>0){b.stun--}else{b.x+=b.dir*(half?3.4:2.4)*dt;if(b.x<b.x0)b.dir=1;if(b.x>b.x1)b.dir=-1}
+  // Emperor walks in phase 1, flies low in phase 2 (always low enough to stomp)
+  const flying=b.k==='S'?b.phase===2:b.fly;
+  b.y=flying&&b.stun<=0?b.gy+0.7+Math.sin(t*1.6)*0.45:Math.max(b.gy,b.y-0.08);
+  if(b.stun<=0&&(b.cd-=1)<=0){b.cd=half?70:105;if(b.k==='S'&&b.phase===2)b.cd=55;
+    fire(b,b.shot==='orb'?'orb':b.shot==='fire'?'fire':'disc',b.shot!=='orb');if(b.shot==='orb'){b.cd=half?80:120;setTimeout(()=>state==='play'&&!b.dead&&!(b.stun>0)&&fire(b,'orb'),300)}}
   const dist=Math.hypot(P.x-b.x,P.z-b.z);
-  if(dist<b.r+0.45&&P.y<b.y+b.h&&P.y+PH>b.y){
-    if(P.vy<0&&P.y>b.y+b.h*0.55){P.vy=12;if(b.inv<=0){b.hp--;b.inv=60;SFX.stomp();shake=8;
+  if(dist<b.r+0.6&&P.y<b.y+b.h&&P.y+PH>b.y){
+    const top=P.y>b.y+b.h*0.3;
+    if(top&&P.vy<=0.5){P.vy=12;if(b.inv<=0){b.hp--;b.inv=60;b.stun=b.stunT;SFX.stomp();shake=8;
       if(b.hp<=0){b.dead=1;G.score+=5000;SFX.win();say(b.name+' DEFEATED! +5000',2600);toast(GOAL.x,GOAL.y+3,GOAL.z,'THE MOTHERSHIP IS OPEN!','#7dff9a');updHud()}
       else toast(b.x,b.y+b.h+0.5,b.z,'HIT! '+b.hp+' TO GO','#ffd166')}}
-    else hurt()}}
+    else if(!top&&b.stun<=0)hurt()}}
 
 /* ================= drawing ================= */
 const C={white:hex('#f4f4f0'),black:hex('#1a1a1a'),pink:hex('#f3a9b0'),alien:hex('#b4e3bb'),alienB:hex('#93c99c'),eye:hex('#08080c'),silver:hex('#c8d0d8'),rim:hex('#7a848e'),
